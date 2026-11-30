@@ -28,4 +28,22 @@ async function callScript(params) {
   const text = await r.text();
   try { return JSON.parse(text); } catch (e) { throw new Error('Apps Script did not return JSON (check the link and "Anyone" access)'); }
 }
-module.exports = { safeEqual, b64url, sessionCookie, clearCookie, getEmail, callScript };
+// Small key-value store for things that must NOT go in the live Google Sheet (e.g. daily ad spend).
+// Uses Upstash Redis, added from the Vercel dashboard (Storage tab). Vercel fills in these env vars.
+const REDIS_URL = () => process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
+const REDIS_TOKEN = () => process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+const storeReady = () => !!(REDIS_URL() && REDIS_TOKEN());
+async function redis(cmd) {
+  const r = await fetch(REDIS_URL(), { method: 'POST', headers: { Authorization: 'Bearer ' + REDIS_TOKEN(), 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error('store: ' + (j.error || r.status));
+  return j.result;
+}
+// daily ad spend lives in one hash: field = YYYY-MM-DD, value = {"total":n,"meta":n,"google":n}
+const SPEND_KEY = 'ud:spend';
+async function readSpend() {
+  const a = (await redis(['HGETALL', SPEND_KEY])) || [], out = {};
+  for (let i = 0; i + 1 < a.length; i += 2) { try { out[a[i]] = JSON.parse(a[i + 1]); } catch (e) {} }
+  return out;
+}
+module.exports = { safeEqual, b64url, sessionCookie, clearCookie, getEmail, callScript, storeReady, redis, readSpend, SPEND_KEY };
