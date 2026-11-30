@@ -246,6 +246,9 @@
   @media (prefers-reduced-motion:reduce) { * { animation:none !important; transition:none !important; } }
 
   /* ---- ad spend calculator (typed in, never saved) ---- */
+  .adtg { max-width:560px; } .adtg td:first-child { width:90px; }
+  #ads .ads { margin-top:16px; }
+  .ads .ab .row2 { display:flex; justify-content:space-between; gap:8px; font-size:16px; padding:5px 0; border-top:2px dashed var(--line); } .ads .ab .row2 b { color:var(--purple); }
   .adin { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:4px 0 10px; font-size:16px; }
   .adin input { width:180px; max-width:100%; font:inherit; font-size:18px; padding:8px 10px; border:2px solid var(--purple); border-radius:10px; background:#fff; color:var(--purple); }
   .adin .s { flex-basis:100%; }
@@ -309,8 +312,12 @@
         <div class="card panel"><h3 id="hSrc">Booking source</h3><div id="srcs"></div></div>
         <div class="card panel wide"><h3 id="hTg">Conversion targets</h3><div class="tgrid" id="tgs"></div></div>
         <div class="card panel wide hide" id="adPanel"><h3 id="hAd">Ad spend &amp; returns</h3>
-          <div class="adin"><label for="adSpend" id="adLbl">Total ad spend (&#x20B9;)</label><input type="number" min="0" step="any" inputmode="decimal" id="adSpend" placeholder="e.g. 25000">
-            <span class="s">Type the total you spent on ads for this period. It is only used for the sums on this screen and is not saved anywhere.</span></div>
+          <div class="s" id="adNote">How much you spent on Meta and on Google ads. Saved on this device, so it is still here next time you open the app.</div>
+          <table class="tg adtg"><tr><th></th><th id="adLbl">Ad spend (&#x20B9;)</th></tr>
+            <tr><td><span class="chip c-Meta">Meta</span></td><td><input type="number" min="0" step="any" inputmode="decimal" id="ad_meta" placeholder="e.g. 15000"></td></tr>
+            <tr><td><span class="chip c-Google">Google</span></td><td><input type="number" min="0" step="any" inputmode="decimal" id="ad_google" placeholder="e.g. 10000"></td></tr>
+          </table>
+          <button id="adGo" class="primary">Calculate</button>
           <div id="ads"></div></div>
         <div class="card panel"><h3 id="hCamp">Top campaigns</h3><div id="camps"></div></div>
         <div class="card panel"><h3 id="hLoc">Visitor locations</h3><div class="seg" id="locSeg"><button data-m="District" class="on">District</button><button data-m="Taluk">Taluk</button><button data-m="State">State</button></div><div id="locs"></div></div>
@@ -356,7 +363,7 @@
   const CMP = { today:'yesterday till now', yesterday:'the day before', week:'last week till now', month:'last month till now', custom:'the previous period' };
   const NAME = { today:'Today', yesterday:'Yesterday', week:'This week', month:'This month', custom:'Custom range' };
   const WORD = { today:'today', yesterday:'yesterday', week:'this week', month:'this month', custom:'in range' };
-  let AD = {}, role = 'viewer', period = 'today', DATA = null, custom = null, lastTop = '', countdown = REFRESH_SEC, locMode = 'District', admin = false, adminChecked = false, view = 'live';
+  let AD = (() => { try { return JSON.parse(localStorage.getItem('ud.adspend') || '{}') || {}; } catch (e) { return {}; } })(), role = 'viewer', period = 'today', DATA = null, custom = null, lastTop = '', countdown = REFRESH_SEC, locMode = 'District', admin = false, adminChecked = false, view = 'live';
   const cls = s => s.split(' ')[0];
   const chip = s => '<span class="chip c-' + cls(s) + '">' + esc(s.split(' ')[0]) + '</span>';
   const fmt = (k, o) => new Date(k + 'T00:00:00').toLocaleDateString('en-IN', o);
@@ -417,34 +424,48 @@
     }).join('');
   }
 
-  /* ---- ad spend calculator: typed in for the week / month / range, kept only in this page's memory ---- */
+  /* ---- ad spend calculator: Meta + Google spend typed in for the week / month / range, kept only in this page's memory ---- */
   const AD_TABS = ['week', 'month', 'custom'];
-  const adKey = P => period + ':' + P.from + ':' + P.to;
+  const adKey = P => (period === 'custom' ? 'custom' : period) + ':' + P.from + ':' + P.to;
   const inr2 = n => n >= 100 ? inr(n) : '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
   const roasTxt = v => (Math.round(v * 10) / 10) + 'x';
   function spendStats(P) {
-    const sp = AD[adKey(P)]; if (!(sp > 0)) return null;
-    const paid = ['Meta', 'Google'].reduce((a, n) => { const x = P.bySource.find(y => y.name === n) || { bookings: 0, revenue: 0 }; return { b: a.b + x.bookings, r: a.r + x.revenue }; }, { b: 0, r: 0 });
-    return { sp, paid, cpb: P.bookings ? sp / P.bookings : null, cpbPaid: paid.b ? sp / paid.b : null, roas: P.revenue / sp, roasPaid: paid.r / sp };
+    const a = AD[adKey(P)]; if (!a || !(a.meta > 0 || a.google > 0)) return null;
+    const src = n => P.bySource.find(y => y.name === n) || { bookings: 0, revenue: 0 };
+    const row = (name, sp, b, r) => ({ name, sp, b, r, cpb: sp && b ? sp / b : null, roas: sp ? r / sp : null });
+    const m = src('Meta'), g = src('Google'), ms = a.meta || 0, gs = a.google || 0;
+    const rows = [];
+    if (ms) rows.push(row('Meta', ms, m.bookings, m.revenue));
+    if (gs) rows.push(row('Google', gs, g.bookings, g.revenue));
+    const tot = row('Total', ms + gs, (ms ? m.bookings : 0) + (gs ? g.bookings : 0), (ms ? m.revenue : 0) + (gs ? g.revenue : 0));
+    return { rows, tot };
   }
   function renderSpend(P) {
     const on = AD_TABS.includes(period); $('adPanel').classList.toggle('hide', !on); if (!on) return;
     $('hAd').textContent = 'Ad spend & returns · ' + NAME[period];
-    $('adLbl').textContent = 'Total ad spend ' + (period === 'custom' ? 'for this range' : WORD[period]) + ' (₹)';
-    const inp = $('adSpend'), v = AD[adKey(P)];
-    if (document.activeElement !== inp) inp.value = v > 0 ? v : '';
+    $('adLbl').textContent = 'Ad spend ' + (period === 'custom' ? 'for this range' : WORD[period]) + ' (₹)';
+    const a = AD[adKey(P)] || {};
+    ['meta', 'google'].forEach(k => { const el = $('ad_' + k); if (document.activeElement !== el) el.value = a[k] > 0 ? a[k] : ''; });
     const x = spendStats(P);
     if (!x) { $('ads').innerHTML = ''; return; }
-    $('ads').innerHTML = '<div class="ads">' +
-      '<div class="ab"><div class="abt">Ad spend</div><div class="abv">' + inr(x.sp) + '</div><div class="abs">' + P.bookings + ' bookings &middot; ' + inr(P.revenue) + ' revenue</div></div>' +
-      '<div class="ab"><div class="abt">Cost per booking</div><div class="abv">' + (x.cpb == null ? '–' : inr2(x.cpb)) + '</div><div class="abs">' + (x.cpbPaid != null ? inr2(x.cpbPaid) + ' per Meta + Google booking' : 'no Meta or Google bookings') + '</div></div>' +
-      '<div class="ab"><div class="abt">Return on ad spend</div><div class="abv">' + roasTxt(x.roas) + '</div><div class="abs">' + roasTxt(x.roasPaid) + ' counting only Meta + Google revenue</div></div></div>';
+    const box = r => '<div class="ab"><div class="abt">' + (r.name === 'Total' ? 'Meta + Google total' : chip(r.name)) + '</div>' +
+      '<div class="row2"><span>Spend</span><b>' + inr(r.sp) + '</b></div>' +
+      '<div class="row2"><span>Bookings</span><b>' + r.b + '</b></div>' +
+      '<div class="row2"><span>Cost per booking</span><b>' + (r.cpb == null ? '–' : inr2(r.cpb)) + '</b></div>' +
+      '<div class="row2"><span>Revenue</span><b>' + inr(r.r) + '</b></div>' +
+      '<div class="row2"><span>ROAS</span><b>' + (r.roas == null ? '–' : roasTxt(r.roas)) + '</b></div></div>';
+    $('ads').innerHTML = '<div class="ads">' + x.rows.map(box).join('') + (x.rows.length > 1 ? box(x.tot) : '') + '</div>';
   }
-  $('adSpend').oninput = () => {
+  function readSpendInputs() {
     const P = DATA && DATA.periods[period]; if (!P) return;
-    const n = parseFloat($('adSpend').value); if (n > 0) AD[adKey(P)] = n; else delete AD[adKey(P)];
+    const v = k => { const n = parseFloat($('ad_' + k).value); return n > 0 ? n : 0; };
+    const a = { meta: v('meta'), google: v('google') };
+    if (a.meta || a.google) AD[adKey(P)] = a; else delete AD[adKey(P)];
+    try { localStorage.setItem('ud.adspend', JSON.stringify(AD)); } catch (e) {}
     renderSpend(P);
-  };
+  }
+  $('adGo').onclick = readSpendInputs;
+  [$('ad_meta'), $('ad_google')].forEach(el => { el.oninput = readSpendInputs; el.onkeydown = ev => { if (ev.key === 'Enter') { el.blur(); readSpendInputs(); } }; });
 
   /* ---- visitor locations ---- */
   function renderLoc(P) {
@@ -555,7 +576,7 @@
     });
     const oth = P.bySource.filter(y => y.name !== 'Meta' && y.name !== 'Google').reduce((a, y) => a + y.tickets, 0);
     t.push('Other / direct: ' + oth + ' tickets');
-    const ax = AD_TABS.includes(period) && spendStats(P); if (ax) t.push('Ad spend: ' + inr(ax.sp) + ' | Cost/booking: ' + (ax.cpb == null ? '-' : inr2(ax.cpb)) + ' | ROAS: ' + roasTxt(ax.roas));
+    const ax = AD_TABS.includes(period) && spendStats(P); if (ax) { t.push('', 'Ad spend:'); ax.rows.concat(ax.rows.length > 1 ? [ax.tot] : []).forEach(r => t.push((r.name === 'Total' ? 'Meta + Google' : r.name) + ': ' + inr(r.sp) + ' spent | ' + (r.cpb == null ? '-' : inr2(r.cpb)) + ' per booking | ROAS ' + (r.roas == null ? '-' : roasTxt(r.roas)))); }
     const W = DATA.periods.week, wl = ['Meta', 'Google'].map(s => { const tg = (((DATA.targets || {})[s.toLowerCase()]) || {}).week || 0, got = ((W && W.bySource.find(y => y.name === s)) || {}).bookings || 0; return tg ? s + ' ' + got + '/' + tg + ' bookings (' + Math.round(got / tg * 100) + '%)' : ''; }).filter(Boolean);
     if (wl.length) t.push('', 'Weekly targets: ' + wl.join(' | '));
     if (P.byCampaign.length) { t.push('', 'Top campaigns:'); P.byCampaign.slice(0, 3).forEach((c, i) => t.push((i + 1) + '. ' + c.name + ' (' + c.src.split(' ')[0] + ') - ' + c.tickets + ' tickets, ' + inr(c.revenue))); }
