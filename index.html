@@ -246,8 +246,8 @@
   @media (prefers-reduced-motion:reduce) { * { animation:none !important; transition:none !important; } }
 
   /* ---- ad spend calculator (typed in, never saved) ---- */
-  .adtg { max-width:560px; } .adtg td:first-child { width:90px; }
-  #ads .ads { margin-top:16px; }
+  .adtg { max-width:560px; } .adtg td:first-child { width:130px; white-space:nowrap; }
+  #ads .ads { margin-top:16px; grid-template-columns:minmax(0,560px); }
   .ads .ab .row2 { display:flex; justify-content:space-between; gap:8px; font-size:16px; padding:5px 0; border-top:2px dashed var(--line); } .ads .ab .row2 b { color:var(--purple); }
   .adin { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:4px 0 10px; font-size:16px; }
   .adin input { width:180px; max-width:100%; font:inherit; font-size:18px; padding:8px 10px; border:2px solid var(--purple); border-radius:10px; background:#fff; color:var(--purple); }
@@ -312,10 +312,9 @@
         <div class="card panel"><h3 id="hSrc">Booking source</h3><div id="srcs"></div></div>
         <div class="card panel wide"><h3 id="hTg">Conversion targets</h3><div class="tgrid" id="tgs"></div></div>
         <div class="card panel wide hide" id="adPanel"><h3 id="hAd">Ad spend &amp; returns</h3>
-          <div class="s" id="adNote">How much you spent on Meta and on Google ads. Saved on this device, so it is still here next time you open the app.</div>
+          <div class="s" id="adNote">Total spent on Meta and Google ads together. Saved on this device, so it is still here next time you open the app.</div>
           <table class="tg adtg"><tr><th></th><th id="adLbl">Ad spend (&#x20B9;)</th></tr>
-            <tr><td><span class="chip c-Meta">Meta</span></td><td><input type="number" min="0" step="any" inputmode="decimal" id="ad_meta" placeholder="e.g. 15000"></td></tr>
-            <tr><td><span class="chip c-Google">Google</span></td><td><input type="number" min="0" step="any" inputmode="decimal" id="ad_google" placeholder="e.g. 10000"></td></tr>
+            <tr><td><span class="chip c-Meta">Meta</span> <span class="chip c-Google">Google</span></td><td><input type="number" min="0" step="any" inputmode="decimal" id="ad_total" placeholder="e.g. 25000"></td></tr>
           </table>
           <button id="adGo" class="primary">Calculate</button>
           <div id="ads"></div></div>
@@ -429,43 +428,38 @@
   const adKey = P => (period === 'custom' ? 'custom' : period) + ':' + P.from + ':' + P.to;
   const inr2 = n => n >= 100 ? inr(n) : '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
   const roasTxt = v => (Math.round(v * 10) / 10) + 'x';
+  const adTotal = a => !a ? 0 : a.total > 0 ? a.total : (a.meta || 0) + (a.google || 0);   // older saves kept Meta and Google apart
   function spendStats(P) {
-    const a = AD[adKey(P)]; if (!a || !(a.meta > 0 || a.google > 0)) return null;
+    const sp = adTotal(AD[adKey(P)]); if (!(sp > 0)) return null;
     const src = n => P.bySource.find(y => y.name === n) || { bookings: 0, revenue: 0 };
-    const row = (name, sp, b, r) => ({ name, sp, b, r, cpb: sp && b ? sp / b : null, roas: sp ? r / sp : null });
-    const m = src('Meta'), g = src('Google'), ms = a.meta || 0, gs = a.google || 0;
-    const rows = [];
-    if (ms) rows.push(row('Meta', ms, m.bookings, m.revenue));
-    if (gs) rows.push(row('Google', gs, g.bookings, g.revenue));
-    const tot = row('Total', ms + gs, (ms ? m.bookings : 0) + (gs ? g.bookings : 0), (ms ? m.revenue : 0) + (gs ? g.revenue : 0));
-    return { rows, tot };
+    const b = src('Meta').bookings + src('Google').bookings, r = src('Meta').revenue + src('Google').revenue;
+    return { sp, b, r, cpb: b ? sp / b : null, roas: r / sp };
   }
   function renderSpend(P) {
     const on = AD_TABS.includes(period); $('adPanel').classList.toggle('hide', !on); if (!on) return;
     $('hAd').textContent = 'Ad spend & returns · ' + NAME[period];
-    $('adLbl').textContent = 'Ad spend ' + (period === 'custom' ? 'for this range' : WORD[period]) + ' (₹)';
-    const a = AD[adKey(P)] || {};
-    ['meta', 'google'].forEach(k => { const el = $('ad_' + k); if (document.activeElement !== el) el.value = a[k] > 0 ? a[k] : ''; });
+    $('adLbl').textContent = 'Total ad spend ' + (period === 'custom' ? 'for this range' : WORD[period]) + ' (₹)';
+    const el = $('ad_total'), sp = adTotal(AD[adKey(P)]);
+    if (document.activeElement !== el) el.value = sp > 0 ? sp : '';
     const x = spendStats(P);
     if (!x) { $('ads').innerHTML = ''; return; }
-    const box = r => '<div class="ab"><div class="abt">' + (r.name === 'Total' ? 'Meta + Google total' : chip(r.name)) + '</div>' +
-      '<div class="row2"><span>Spend</span><b>' + inr(r.sp) + '</b></div>' +
-      '<div class="row2"><span>Bookings</span><b>' + r.b + '</b></div>' +
-      '<div class="row2"><span>Cost per booking</span><b>' + (r.cpb == null ? '–' : inr2(r.cpb)) + '</b></div>' +
-      '<div class="row2"><span>Revenue</span><b>' + inr(r.r) + '</b></div>' +
-      '<div class="row2"><span>ROAS</span><b>' + (r.roas == null ? '–' : roasTxt(r.roas)) + '</b></div></div>';
-    $('ads').innerHTML = '<div class="ads">' + x.rows.map(box).join('') + (x.rows.length > 1 ? box(x.tot) : '') + '</div>';
+    $('ads').innerHTML = '<div class="ads"><div class="ab"><div class="abt">' + chip('Meta') + ' ' + chip('Google') + ' together</div>' +
+      '<div class="row2"><span>Ad spend</span><b>' + inr(x.sp) + '</b></div>' +
+      '<div class="row2"><span>Bookings</span><b>' + x.b + '</b></div>' +
+      '<div class="row2"><span>Cost per booking</span><b>' + (x.cpb == null ? '–' : inr2(x.cpb)) + '</b></div>' +
+      '<div class="row2"><span>Revenue</span><b>' + inr(x.r) + '</b></div>' +
+      '<div class="row2"><span>ROAS</span><b>' + roasTxt(x.roas) + '</b></div></div></div>';
   }
   function readSpendInputs() {
     const P = DATA && DATA.periods[period]; if (!P) return;
-    const v = k => { const n = parseFloat($('ad_' + k).value); return n > 0 ? n : 0; };
-    const a = { meta: v('meta'), google: v('google') };
-    if (a.meta || a.google) AD[adKey(P)] = a; else delete AD[adKey(P)];
+    const n = parseFloat($('ad_total').value);
+    if (n > 0) AD[adKey(P)] = { total: n }; else delete AD[adKey(P)];
     try { localStorage.setItem('ud.adspend', JSON.stringify(AD)); } catch (e) {}
     renderSpend(P);
   }
   $('adGo').onclick = readSpendInputs;
-  [$('ad_meta'), $('ad_google')].forEach(el => { el.oninput = readSpendInputs; el.onkeydown = ev => { if (ev.key === 'Enter') { el.blur(); readSpendInputs(); } }; });
+  $('ad_total').oninput = readSpendInputs;
+  $('ad_total').onkeydown = ev => { if (ev.key === 'Enter') { ev.target.blur(); readSpendInputs(); } };
 
   /* ---- visitor locations ---- */
   function renderLoc(P) {
@@ -576,7 +570,7 @@
     });
     const oth = P.bySource.filter(y => y.name !== 'Meta' && y.name !== 'Google').reduce((a, y) => a + y.tickets, 0);
     t.push('Other / direct: ' + oth + ' tickets');
-    const ax = AD_TABS.includes(period) && spendStats(P); if (ax) { t.push('', 'Ad spend:'); ax.rows.concat(ax.rows.length > 1 ? [ax.tot] : []).forEach(r => t.push((r.name === 'Total' ? 'Meta + Google' : r.name) + ': ' + inr(r.sp) + ' spent | ' + (r.cpb == null ? '-' : inr2(r.cpb)) + ' per booking | ROAS ' + (r.roas == null ? '-' : roasTxt(r.roas)))); }
+    const ax = AD_TABS.includes(period) && spendStats(P); if (ax) t.push('', 'Ad spend (Meta + Google): ' + inr(ax.sp) + ' | ' + (ax.cpb == null ? '-' : inr2(ax.cpb)) + ' per booking | ROAS ' + roasTxt(ax.roas));
     const W = DATA.periods.week, wl = ['Meta', 'Google'].map(s => { const tg = (((DATA.targets || {})[s.toLowerCase()]) || {}).week || 0, got = ((W && W.bySource.find(y => y.name === s)) || {}).bookings || 0; return tg ? s + ' ' + got + '/' + tg + ' bookings (' + Math.round(got / tg * 100) + '%)' : ''; }).filter(Boolean);
     if (wl.length) t.push('', 'Weekly targets: ' + wl.join(' | '));
     if (P.byCampaign.length) { t.push('', 'Top campaigns:'); P.byCampaign.slice(0, 3).forEach((c, i) => t.push((i + 1) + '. ' + c.name + ' (' + c.src.split(' ')[0] + ') - ' + c.tickets + ' tickets, ' + inr(c.revenue))); }
